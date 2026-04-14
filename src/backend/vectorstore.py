@@ -48,20 +48,30 @@ class OllamaEmbeddingFunction(EmbeddingFunction[Documents]):
         self.model_name = model_name
         self.timeout = timeout
 
-    def _embed_one(self, text: str) -> List[float]:
+    def _embed_batch(self, texts: List[str]) -> List[List[float]]:
+        """Envía un batch de textos en una sola llamada (GPU procesa en paralelo)."""
         resp = requests.post(
-            f"{self.base_url}/api/embeddings",
-            json={"model": self.model_name, "prompt": text},
-            timeout=self.timeout,
+            f"{self.base_url}/embeddings",
+            headers={"Authorization": "Bearer lm-studio"},
+            json={"model": self.model_name, "input": texts},
+            timeout=self.timeout * len(texts),
         )
         resp.raise_for_status()
         data = resp.json()
-        if "embedding" not in data:
-            raise RuntimeError(f"Respuesta de Ollama sin 'embedding': {data}")
-        return data["embedding"]
+        if "data" not in data:
+            raise RuntimeError(f"Respuesta sin 'data': {data}")
+        # Ordenar por index para mantener el orden original
+        items = sorted(data["data"], key=lambda x: x["index"])
+        return [item["embedding"] for item in items]
 
-    def __call__(self, docs: Documents) -> Embeddings:
-        return [self._embed_one(d) for d in docs]
+    def __call__(self, docs: Documents, batch_size: int = 64) -> Embeddings:
+        """Procesa en batches para no saturar la memoria de la GPU."""
+        texts = list(docs)
+        all_embeddings: List[List[float]] = []
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+            all_embeddings.extend(self._embed_batch(batch))
+        return all_embeddings
 
 
 EMBED_FN = OllamaEmbeddingFunction()
@@ -80,7 +90,9 @@ def sanitize_metadata(meta: Dict[str, Any]) -> Dict[str, Any]:
     """
     safe: Dict[str, Any] = {}
     for k, v in meta.items():
-        if isinstance(v, (str, int, float, bool)) or v is None:
+        if v is None:
+            safe[k] = ""
+        elif isinstance(v, (str, int, float, bool)):
             safe[k] = v
         else:
             safe[k] = json.dumps(v, ensure_ascii=False)

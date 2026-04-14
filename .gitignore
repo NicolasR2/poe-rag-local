@@ -19,8 +19,10 @@ build/
 *.swp
 *.swo
 
-# 4) Datos del RAG (no subir PDFs ni artefactos generados)
-
+# 4) Datos del RAG
+chroma_data/
+JURISPRUDENCIA TAM/
+*.xlsx
 
 # 5) Configuración sensible / secretos
 .env

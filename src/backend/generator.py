@@ -13,7 +13,7 @@ from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda, RunnablePassthrough
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 
 from .retriever import get_ensemble_retriever
 
@@ -24,18 +24,17 @@ from .retriever import get_ensemble_retriever
 
 load_dotenv()
 
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+# LM Studio corre en localhost:1234 con endpoint OpenAI-compatible
+LM_STUDIO_BASE_URL = os.getenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1")
+LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "gemma-4")
+LM_STUDIO_TEMPERATURE = float(os.getenv("LM_STUDIO_TEMPERATURE", "0.2"))
 
-if not GOOGLE_API_KEY:
-    raise RuntimeError("Falta GOOGLE_API_KEY en el .env")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    api_key=GOOGLE_API_KEY,
-    temperature=0.2,
-    max_output_tokens=2048,
-    convert_system_message_to_human=True
+llm = ChatOpenAI(
+    model=LM_STUDIO_MODEL,
+    base_url=LM_STUDIO_BASE_URL,
+    api_key="lm-studio",  # LM Studio no requiere key real
+    temperature=LM_STUDIO_TEMPERATURE,
+    max_tokens=2048,
 )
 
 

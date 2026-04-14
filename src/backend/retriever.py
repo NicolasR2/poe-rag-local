@@ -25,13 +25,16 @@ CHROMA_HOST = os.getenv("CHROMA_HOST")
 CHROMA_PORT = int(os.getenv("CHROMA_PORT"))
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME")
 
-# Máquina de EMBEDDINGS (Ollama con embeddinggemma)
-OLLAMA_EMBED_BASE_URL = os.getenv("OLLAMA_EMBED_BASE_URL")
-OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL")
+# LM Studio: embeddings y reranking vía OpenAI-compatible API
+LM_STUDIO_BASE_URL = os.getenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1")
+LM_STUDIO_EMBED_MODEL = os.getenv("LM_STUDIO_EMBED_MODEL", "gemma-4")
+LM_STUDIO_RERANK_MODEL = os.getenv("LM_STUDIO_RERANK_MODEL", "gemma-4")
 
-# Máquina de RERANKING (Ollama con llama3.2:3b)
-OLLAMA_RERANK_BASE_URL = os.getenv("OLLAMA_RERANK_BASE_URL")
-OLLAMA_RERANK_MODEL = os.getenv("OLLAMA_RERANK_MODEL")
+# Mantener compatibilidad con nombres anteriores si existen en .env
+OLLAMA_EMBED_BASE_URL = os.getenv("OLLAMA_EMBED_BASE_URL", LM_STUDIO_BASE_URL)
+OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", LM_STUDIO_EMBED_MODEL)
+OLLAMA_RERANK_BASE_URL = os.getenv("OLLAMA_RERANK_BASE_URL", LM_STUDIO_BASE_URL)
+OLLAMA_RERANK_MODEL = os.getenv("OLLAMA_RERANK_MODEL", LM_STUDIO_RERANK_MODEL)
 
 
 # ---------------------------------------------------------------------
@@ -52,16 +55,19 @@ class OllamaEmbeddings(Embeddings):
         self.timeout = timeout
 
     def _embed_one(self, text: str) -> List[float]:
+        # LM Studio endpoint OpenAI-compatible: base_url debe ser http://host:port/v1
         resp = requests.post(
-            f"{self.base_url}/api/embeddings",
-            json={"model": self.model, "prompt": text},
+            f"{self.base_url}/embeddings",
+            headers={"Authorization": "Bearer lm-studio"},
+            json={"model": self.model, "input": text},
             timeout=self.timeout,
         )
         resp.raise_for_status()
         data = resp.json()
-        if "embedding" not in data:
-            raise RuntimeError(f"Respuesta de Ollama sin 'embedding': {data}")
-        return data["embedding"]
+        # Respuesta OpenAI: {"data": [{"embedding": [...]}]}
+        if "data" in data and len(data["data"]) > 0:
+            return data["data"][0]["embedding"]
+        raise RuntimeError(f"Respuesta sin 'data.embedding': {data}")
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         return [self._embed_one(t) for t in texts]
@@ -233,22 +239,22 @@ Asigna un puntaje de relevancia entre 0 y 10, donde:
 Responde SOLO con un número (puede tener decimales), sin texto adicional.
 """
 
+        # LM Studio endpoint OpenAI-compatible: base_url debe ser http://host:port/v1
         resp = requests.post(
-            f"{self.base_url}/api/generate",
+            f"{self.base_url}/chat/completions",
+            headers={"Authorization": "Bearer lm-studio"},
             json={
                 "model": self.model,
-                "prompt": prompt,
+                "messages": [{"role": "user", "content": prompt}],
                 "stream": False,
-                "options": {
-                    "num_ctx": 1024,
-                    "num_predict": 16,
-                },
+                "max_tokens": 16,
             },
             timeout=self.timeout,
         )
         resp.raise_for_status()
         data = resp.json()
-        text = data.get("response", "").strip()
+        # Respuesta OpenAI: {"choices": [{"message": {"content": "..."}}]}
+        text = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
 
         m = re.search(r"(\d+(\.\d+)?)", text)
         if not m:

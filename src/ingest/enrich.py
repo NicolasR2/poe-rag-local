@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional
 
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types as genai_types
 from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------
@@ -98,7 +96,10 @@ class GeminiEnricher:
                 "Asegúrate de declararla en el archivo .env."
             )
 
-        self.client = genai.Client(api_key=GOOGLE_API_KEY)
+        from google import genai as _genai
+        from google.genai import types as _genai_types
+        self._genai_types = _genai_types
+        self.client = _genai.Client(api_key=GOOGLE_API_KEY)
         self.model = model
         self.rate_limiter = RateLimiter(max_calls=max_calls_per_minute)
 
@@ -152,7 +153,7 @@ class GeminiEnricher:
             response = self.client.models.generate_content(
                 model=self.model,
                 contents=prompt,
-                config=genai_types.GenerateContentConfig(
+                config=self._genai_types.GenerateContentConfig(
                     response_mime_type="application/json",
                     response_schema=ChunkMetadata,
                     temperature=0.2,
@@ -178,7 +179,7 @@ class GeminiEnricher:
         response = self.client.models.generate_content(
             model=self.model,
             contents=prompt,
-            config=genai_types.GenerateContentConfig(
+            config=self._genai_types.GenerateContentConfig(
                 temperature=0.2,
             ),
         )
@@ -336,6 +337,147 @@ def print_example_from_gold(gold_dir: str) -> None:
             return
 
     print("No se encontraron archivos .jsonl con contenido en la carpeta gold.")
+
+
+# ---------------------------------------------------------------------
+# 6. Enriquecedor local (LM Studio / OpenAI-compatible)
+# ---------------------------------------------------------------------
+
+import requests as _requests
+
+
+class LocalEnricher:
+    """
+    Enriquecedor de chunks usando un LLM local vía API OpenAI-compatible
+    (LM Studio, Ollama, etc.).
+    """
+
+    def __init__(
+        self,
+        base_url: str = None,
+        model: str = None,
+        timeout: float = 120.0,
+    ) -> None:
+        self.base_url = (base_url or os.getenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1")).rstrip("/")
+        self.model = model or os.getenv("LM_STUDIO_MODEL", "gemma-4-e4b-it")
+        self.timeout = timeout
+
+    def enrich_chunk(self, text: str, doc_metadata: Optional[Dict] = None) -> ChunkMetadata:
+        meta_str = ""
+        if doc_metadata:
+            meta_str = (
+                f"Metadatos del documento: {json.dumps(doc_metadata, ensure_ascii=False)}\n\n"
+            )
+
+        prompt = (
+            "Eres un asistente para preparar datos de un sistema RAG en español. "
+            "A partir del siguiente fragmento de texto genera:\n"
+            "1) Un resumen breve (máximo 40 palabras).\n"
+            "2) Entre 5 y 10 palabras clave para búsqueda semántica.\n"
+            "3) Entidades nombradas (personas, lugares, fechas, etc.).\n\n"
+            f"{meta_str}"
+            f"Texto:\n{text}\n\n"
+            "Responde SOLO con un JSON válido con esta estructura exacta, sin texto adicional:\n"
+            "{\n"
+            '  "summary": "resumen aquí",\n'
+            '  "keywords": ["palabra1", "palabra2"],\n'
+            '  "entities": [\n'
+            '    {"type": "PERSON", "text": "nombre"}\n'
+            "  ]\n"
+            "}"
+        )
+
+        resp = _requests.post(
+            f"{self.base_url}/chat/completions",
+            headers={"Authorization": "Bearer lm-studio"},
+            json={
+                "model": self.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+                "max_tokens": 512,
+            },
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        raw = resp.json()["choices"][0]["message"]["content"].strip()
+
+        # Limpiar fences ```json ... ```
+        if raw.startswith("```"):
+            lines = raw.splitlines()
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            raw = "\n".join(lines).strip()
+
+        # Recortar al primer { ... último }
+        start, end = raw.find("{"), raw.rfind("}")
+        if start != -1 and end != -1:
+            raw = raw[start:end + 1]
+
+        data = json.loads(raw)
+        return ChunkMetadata(**data)
+
+
+def enrich_directory_local(
+    silver_chunk_dir: str = "data/silver/chunked",
+    gold_dir: str = "data/gold",
+    base_url: str = None,
+    model: str = None,
+) -> None:
+    """
+    Igual que enrich_directory pero usando un LLM local (LM Studio).
+    No requiere GOOGLE_API_KEY.
+    """
+    enricher = LocalEnricher(base_url=base_url, model=model)
+    os.makedirs(gold_dir, exist_ok=True)
+
+    for file_name in os.listdir(silver_chunk_dir):
+        if not file_name.endswith(".jsonl"):
+            continue
+
+        input_path = os.path.join(silver_chunk_dir, file_name)
+        output_path = os.path.join(gold_dir, file_name)
+
+        if os.path.exists(output_path):
+            print(f"Saltando {file_name} (ya existe en gold)")
+            continue
+
+        print(f"Procesando {file_name}...")
+        enriched_records: List[Dict] = []
+
+        for i, chunk in enumerate(iter_jsonl_chunks(input_path)):
+            text = (
+                chunk.get("page_content")
+                or chunk.get("text")
+                or chunk.get("content")
+                or ""
+            )
+            if not text.strip():
+                continue
+
+            base_meta: Dict = chunk.get("metadata") or {}
+            if not base_meta:
+                for key in ("source", "title", "author"):
+                    if key in chunk:
+                        base_meta[key] = chunk[key]
+
+            try:
+                metadata_model = enricher.enrich_chunk(text, doc_metadata=base_meta)
+                enriched_meta = {
+                    **base_meta,
+                    "summary": metadata_model.summary,
+                    "keywords": metadata_model.keywords,
+                    "entities": [e.model_dump() for e in metadata_model.entities],
+                }
+                enriched_records.append({**chunk, "metadata": enriched_meta})
+                print(f"  chunk {i+1} OK")
+            except Exception as e:
+                print(f"  chunk {i+1} ERROR: {e} — guardando sin enriquecer")
+                enriched_records.append(chunk)
+
+        write_jsonl(enriched_records, output_path)
+        print(f"  → {len(enriched_records)} chunks guardados en {output_path}")
 
 
 if __name__ == "__main__":
