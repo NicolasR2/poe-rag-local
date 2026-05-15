@@ -1,19 +1,26 @@
 #!/usr/bin/env python
-"""Script simple para ejecutar la app POE-RAG sin problemas de imports."""
+"""Entry point for POE-RAG local: launches FastAPI via uvicorn.
 
-import sys
+In dev you typically run uvicorn directly with --reload. This script is the
+single-command launcher for "prod local": it serves the built React SPA from
+web/dist (if present) and exposes /api/* in the same origin.
+"""
+
 import os
+import sys
 
-# Asegurar que el directorio actual esté en el path
 sys.path.insert(0, os.path.dirname(__file__))
 
-# Cargar variables de entorno
 from dotenv import load_dotenv
+
 load_dotenv()
 
-# Importar y ejecutar la app
-from src.frontend.gradio_app import build_app
+import uvicorn
 
 if __name__ == "__main__":
-    app = build_app()
-    app.launch(server_name="0.0.0.0", server_port=7860, show_error=True)
+    uvicorn.run(
+        "src.api.main:app",
+        host=os.getenv("API_HOST", "0.0.0.0"),
+        port=int(os.getenv("API_PORT", "8000")),
+        reload=False,
+    )
