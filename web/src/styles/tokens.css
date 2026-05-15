@@ -1,0 +1,21 @@
+:root {
+  --bg: #0b0b0d;
+  --bg-elev: #111114;
+  --border: #1f1f23;
+  --border-strong: #2a2a30;
+  --fg: #d4d4d4;
+  --fg-dim: #8a8a8a;
+  --fg-muted: #555;
+  --accent: #7df9a4;
+  --accent-dim: #4ba874;
+  --warn: #ffb454;
+  --error: #ff5555;
+  --info: #82aaff;
+
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --line: 1.55;
+}
