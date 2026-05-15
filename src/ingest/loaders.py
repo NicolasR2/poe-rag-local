@@ -13,7 +13,11 @@ from langchain_docling import DoclingLoader
 from langchain_docling.loader import ExportType
 
 from .normalize import normalize_documents
-from .utils import load_all_docs_from_dir, save_docs_jsonl_per_file
+from .utils import (
+    _save_docs_jsonl_file,
+    load_all_docs_from_dir,
+    save_docs_jsonl_per_file,
+)
 
 # ---------------------------------------------------------------------
 # Configuración global
@@ -83,6 +87,34 @@ def load_documents() -> List[Document]:
     print(f"Documentos normalizados guardados en: {SILVER_DIR}")
 
     return docs
+
+
+def load_single_pdf(pdf_path: Path) -> Path:
+    """
+    Procesa un solo PDF con Docling, lo normaliza y guarda un .jsonl en SILVER_DIR.
+
+    Devuelve la ruta del .jsonl generado (cache: si ya existe, lo devuelve sin reprocesar).
+    """
+    pdf_path = Path(pdf_path)
+    if not pdf_path.exists():
+        raise FileNotFoundError(f"No existe el PDF: {pdf_path}")
+
+    SILVER_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = SILVER_DIR / f"{pdf_path.stem}.jsonl"
+    if out_path.exists():
+        return out_path
+
+    loader = DoclingLoader(
+        file_path=[str(pdf_path)],
+        export_type=ExportType.MARKDOWN,
+    )
+    raw_docs = loader.load()
+    docs = normalize_documents(raw_docs)
+    if not docs:
+        raise RuntimeError(f"Docling no extrajo contenido de {pdf_path}")
+
+    _save_docs_jsonl_file(docs, out_path)
+    return out_path
 
 
 def main() -> None:

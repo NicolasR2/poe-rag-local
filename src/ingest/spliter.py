@@ -10,7 +10,12 @@ from typing import List
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from .utils import load_all_docs_from_dir, save_docs_jsonl_per_file
+from .utils import (
+    _load_docs_jsonl_file,
+    _save_docs_jsonl_file,
+    load_all_docs_from_dir,
+    save_docs_jsonl_per_file,
+)
 
 # ---------------------------------------------------------------------
 # Configuración global
@@ -94,6 +99,56 @@ def chunk_documents(
     # Guardar en data/silver/chunked, agrupando por 'source'
     save_docs_jsonl_per_file(all_chunks, SILVER_CHUNKED_DIR)
     print(f"Chunks guardados en: {SILVER_CHUNKED_DIR}")
+
+
+def chunk_single_silver(
+    silver_jsonl: Path,
+    chunk_size: int = 1000,
+    chunk_overlap: int = 200,
+) -> Path:
+    """
+    Chunkea un solo archivo .jsonl de la capa silver y guarda el resultado
+    en SILVER_CHUNKED_DIR con el mismo stem. Devuelve la ruta de salida.
+    """
+    silver_jsonl = Path(silver_jsonl)
+    if not silver_jsonl.exists():
+        raise FileNotFoundError(f"No existe el silver jsonl: {silver_jsonl}")
+
+    SILVER_CHUNKED_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = SILVER_CHUNKED_DIR / silver_jsonl.name
+    if out_path.exists():
+        return out_path
+
+    docs = _load_docs_jsonl_file(silver_jsonl)
+    if not docs:
+        raise RuntimeError(f"Silver vacío: {silver_jsonl}")
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        separators=["\n\n", "\n", ".", " ", ""],
+    )
+
+    all_chunks: List[Document] = []
+    for doc_idx, doc in enumerate(docs):
+        base_meta = dict(doc.metadata) if doc.metadata else {}
+        source = base_meta.get("source") or base_meta.get("file_path") or f"doc_{doc_idx}"
+
+        base_doc = Document(page_content=doc.page_content, metadata=base_meta)
+        chunks = splitter.split_documents([base_doc])
+
+        for idx, chunk in enumerate(chunks):
+            meta = dict(chunk.metadata) if chunk.metadata else {}
+            meta["source"] = source
+            meta.setdefault("title", base_meta.get("title", ""))
+            meta.setdefault("author", base_meta.get("author", ""))
+            meta["chunk_index"] = idx
+            meta["chunk_id"] = f"{source}_chunk_{idx}"
+            chunk.metadata = meta
+            all_chunks.append(chunk)
+
+    _save_docs_jsonl_file(all_chunks, out_path)
+    return out_path
 
 
 def main() -> None:

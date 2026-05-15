@@ -7,7 +7,8 @@ import os
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional
+from pathlib import Path
+from typing import Callable, Dict, Iterator, List, Optional
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -478,6 +479,84 @@ def enrich_directory_local(
 
         write_jsonl(enriched_records, output_path)
         print(f"  → {len(enriched_records)} chunks guardados en {output_path}")
+
+
+def _count_jsonl_lines(path: str | Path) -> int:
+    n = 0
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                n += 1
+    return n
+
+
+def enrich_single_file(
+    chunked_jsonl: str | Path,
+    gold_dir: str | Path = "data/gold",
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+) -> Path:
+    """
+    Enriquece un solo .jsonl chunkeado usando LocalEnricher (LM Studio).
+    Llama progress_cb(done, total) tras cada chunk procesado para feed SSE.
+    Devuelve la ruta del archivo .jsonl en gold_dir.
+    """
+    chunked_jsonl = Path(chunked_jsonl)
+    if not chunked_jsonl.exists():
+        raise FileNotFoundError(f"No existe el chunked jsonl: {chunked_jsonl}")
+
+    gold_path = Path(gold_dir)
+    gold_path.mkdir(parents=True, exist_ok=True)
+    out_path = gold_path / chunked_jsonl.name
+    if out_path.exists():
+        return out_path
+
+    enricher = LocalEnricher(base_url=base_url, model=model)
+    total = _count_jsonl_lines(chunked_jsonl)
+    if total == 0:
+        raise RuntimeError(f"Chunked jsonl vacío: {chunked_jsonl}")
+
+    enriched_records: List[Dict] = []
+    done = 0
+    for chunk in iter_jsonl_chunks(str(chunked_jsonl)):
+        text = (
+            chunk.get("page_content")
+            or chunk.get("text")
+            or chunk.get("content")
+            or ""
+        )
+        if not text.strip():
+            done += 1
+            if progress_cb:
+                progress_cb(done, total)
+            continue
+
+        base_meta: Dict = chunk.get("metadata") or {}
+        if not base_meta:
+            for key in ("source", "title", "author"):
+                if key in chunk:
+                    base_meta[key] = chunk[key]
+
+        try:
+            metadata_model = enricher.enrich_chunk(text, doc_metadata=base_meta)
+            enriched_meta = {
+                **base_meta,
+                "summary": metadata_model.summary,
+                "keywords": metadata_model.keywords,
+                "entities": [e.model_dump() for e in metadata_model.entities],
+            }
+            enriched_records.append({**chunk, "metadata": enriched_meta})
+        except Exception as e:
+            print(f"[enrich_single_file] chunk {done+1}/{total} ERROR: {e}")
+            enriched_records.append(chunk)
+
+        done += 1
+        if progress_cb:
+            progress_cb(done, total)
+
+    write_jsonl(enriched_records, str(out_path))
+    return out_path
 
 
 if __name__ == "__main__":

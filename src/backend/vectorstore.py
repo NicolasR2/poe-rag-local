@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import chromadb
@@ -236,6 +237,92 @@ def build_or_load_vectorstore(
 # ---------------------------------------------------------------------
 # Prueba rápida desde línea de comandos
 # ---------------------------------------------------------------------
+
+def _load_single_gold_file(
+    gold_jsonl: Path,
+) -> Tuple[List[str], List[str], List[Dict[str, Any]]]:
+    """Versión single-file de load_gold_documents."""
+    ids: List[str] = []
+    texts: List[str] = []
+    metadatas: List[Dict[str, Any]] = []
+
+    with gold_jsonl.open("r", encoding="utf-8") as f:
+        for line_idx, line in enumerate(f):
+            line = line.strip()
+            if not line:
+                continue
+
+            rec = json.loads(line)
+            text = (
+                rec.get("page_content")
+                or rec.get("text")
+                or rec.get("content")
+                or ""
+            )
+            if not text.strip():
+                continue
+
+            meta: Dict[str, Any] = rec.get("metadata", {}) or {}
+            chunk_id = meta.get("chunk_id") or f"{gold_jsonl.name}_line_{line_idx}"
+            meta["chunk_id"] = chunk_id
+            meta.setdefault("source", meta.get("source", gold_jsonl.name))
+
+            if isinstance(meta.get("keywords"), list):
+                meta["keywords_str"] = ", ".join(meta["keywords"])
+
+            meta = sanitize_metadata(meta)
+            ids.append(str(chunk_id))
+            texts.append(text)
+            metadatas.append(meta)
+
+    return ids, texts, metadatas
+
+
+def index_single_gold(
+    gold_jsonl: str | Path,
+    collection_name: str = CHROMA_COLLECTION_NAME,
+) -> int:
+    """
+    Indexa un solo .jsonl de la capa gold en Chroma.
+    Hace dedupe por chunk_id contra la colección existente.
+    Devuelve el número de chunks NUEVOS añadidos.
+    """
+    gold_jsonl = Path(gold_jsonl)
+    if not gold_jsonl.exists():
+        raise FileNotFoundError(f"No existe el gold jsonl: {gold_jsonl}")
+
+    client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
+    collection = client.get_or_create_collection(name=collection_name)
+
+    ids, texts, metadatas = _load_single_gold_file(gold_jsonl)
+    if not ids:
+        return 0
+
+    existing = collection.get(ids=ids, include=[])
+    existing_ids = set(existing.get("ids", []))
+
+    new_ids: List[str] = []
+    new_texts: List[str] = []
+    new_metadatas: List[Dict[str, Any]] = []
+    for i, t, m in zip(ids, texts, metadatas):
+        if i in existing_ids:
+            continue
+        new_ids.append(i)
+        new_texts.append(t)
+        new_metadatas.append(m)
+
+    if not new_ids:
+        return 0
+
+    new_embeddings = EMBED_FN(new_texts)
+    collection.add(
+        ids=new_ids,
+        documents=new_texts,
+        metadatas=new_metadatas,
+        embeddings=new_embeddings,
+    )
+    return len(new_ids)
+
 
 def test_query(query: str, n_results: int = 3) -> None:
     """
