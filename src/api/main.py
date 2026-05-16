@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.api.routers.chat import router as chat_router
 from src.api.routers.documents import router as documents_router
+from src.api.routers.notebooks import router as notebooks_router
 from src.api.services.jobs import bus
 
 load_dotenv()
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
 
     app.include_router(chat_router)
     app.include_router(documents_router)
+    app.include_router(notebooks_router)
 
     @app.get("/api/health")
     async def health():

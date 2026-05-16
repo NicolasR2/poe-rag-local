@@ -1,12 +1,17 @@
-import type { ChatResponse, DocumentInfo, JobEvent } from "../types";
+import type { ChatResponse, DocumentInfo, JobEvent, Notebook } from "../types";
 
 const BASE = ""; // proxied by Vite in dev; same-origin in prod
 
-export async function ask(question: string, k = 4, k_candidates = 8): Promise<ChatResponse> {
+export async function ask(
+  question: string,
+  notebook_id: string,
+  k = 4,
+  k_candidates = 8,
+): Promise<ChatResponse> {
   const res = await fetch(`${BASE}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, k, k_candidates, show_context: true }),
+    body: JSON.stringify({ question, k, k_candidates, show_context: true, notebook_id }),
   });
   if (!res.ok) {
     const text = await res.text();
@@ -15,8 +20,11 @@ export async function ask(question: string, k = 4, k_candidates = 8): Promise<Ch
   return res.json();
 }
 
-export async function listDocuments(): Promise<DocumentInfo[]> {
-  const res = await fetch(`${BASE}/api/documents?_=${Date.now()}`, {
+export async function listDocuments(notebook_id?: string): Promise<DocumentInfo[]> {
+  const url = new URL(`${BASE}/api/documents`, window.location.origin);
+  if (notebook_id) url.searchParams.set("notebook_id", notebook_id);
+  url.searchParams.set("_", Date.now().toString());
+  const res = await fetch(url.pathname + url.search, {
     cache: "no-store",
     headers: { "Cache-Control": "no-cache" },
   });
@@ -24,13 +32,55 @@ export async function listDocuments(): Promise<DocumentInfo[]> {
   return res.json();
 }
 
-export async function deleteDocument(filename: string): Promise<{
+export async function listNotebooks(): Promise<Notebook[]> {
+  const res = await fetch(`${BASE}/api/notebooks?_=${Date.now()}`, {
+    cache: "no-store",
+    headers: { "Cache-Control": "no-cache" },
+  });
+  if (!res.ok) throw new Error(`notebooks list failed: ${res.status}`);
+  return res.json();
+}
+
+export async function createNotebook(name: string): Promise<Notebook> {
+  const res = await fetch(`${BASE}/api/notebooks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`create notebook failed: ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
+export async function deleteNotebook(notebook_id: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/notebooks/${encodeURIComponent(notebook_id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`delete notebook failed: ${res.status} ${text}`);
+  }
+}
+
+export async function deleteDocument(
+  filename: string,
+  notebook_id?: string,
+  purge = false,
+): Promise<{
   filename: string;
   removed: Record<string, unknown>;
   chroma_deleted: number;
   chroma_error: string | null;
 }> {
-  const res = await fetch(`${BASE}/api/documents/${encodeURIComponent(filename)}`, {
+  const url = new URL(
+    `${BASE}/api/documents/${encodeURIComponent(filename)}`,
+    window.location.origin,
+  );
+  if (notebook_id) url.searchParams.set("notebook_id", notebook_id);
+  if (purge) url.searchParams.set("purge", "true");
+  const res = await fetch(url.pathname + url.search, {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -40,9 +90,13 @@ export async function deleteDocument(filename: string): Promise<{
   return res.json();
 }
 
-export async function uploadDocument(file: File): Promise<{ job_id: string; filename: string }> {
+export async function uploadDocument(
+  file: File,
+  notebook_ids: string[],
+): Promise<{ job_id: string; filename: string }> {
   const fd = new FormData();
   fd.append("file", file);
+  for (const id of notebook_ids) fd.append("notebook_ids", id);
   const res = await fetch(`${BASE}/api/documents`, {
     method: "POST",
     body: fd,

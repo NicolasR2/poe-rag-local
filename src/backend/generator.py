@@ -85,12 +85,12 @@ PROMPT = ChatPromptTemplate.from_messages(
 # Chain RAG
 # ---------------------------------------------------------------------
 
-def build_rag_chain(k_candidates: int = 8):
+def build_rag_chain(k_candidates: int = 8, collection_name: str | None = None):
     """
     input (str) -> retriever -> docs -> contexto
                  -> PROMPT -> LLM -> texto
     """
-    retriever = get_ensemble_retriever(k=k_candidates)
+    retriever = get_ensemble_retriever(k=k_candidates, collection_name=collection_name)
 
     rag_chain = (
         {
@@ -108,6 +108,7 @@ def generate_answer(
     question: str,
     k: int = 5,
     k_candidates: int = 8,
+    collection_name: str | None = None,
 ) -> Tuple[str, List[Document]]:
     """
     1) Usa un chain RAG (retriever + prompt + LLM) para generar la respuesta.
@@ -116,7 +117,10 @@ def generate_answer(
     Devuelve:
         (respuesta, documentos_utilizados)
     """
-    rag_chain, retriever = build_rag_chain(k_candidates=k_candidates)
+    rag_chain, retriever = build_rag_chain(
+        k_candidates=k_candidates,
+        collection_name=collection_name,
+    )
 
     # 1) Respuesta usando el chain completo (ya es str)
     answer = rag_chain.invoke(question)

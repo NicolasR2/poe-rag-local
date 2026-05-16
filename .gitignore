@@ -24,6 +24,9 @@ chroma_data/
 JURISPRUDENCIA TAM/
 *.xlsx
 
+# Runtime state (regenerated on first boot)
+data/notebooks.json
+
 # 5) Configuración sensible / secretos
 .env
 *.pem

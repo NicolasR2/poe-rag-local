@@ -1,9 +1,12 @@
-import type { DocumentInfo } from "../types";
+import { useEffect, useState } from "react";
+import type { DocumentInfo, Notebook } from "../types";
 import { UploadButton } from "./UploadButton";
 
 interface Props {
   documents: DocumentInfo[];
-  onPick: (file: File) => void;
+  notebooks: Notebook[];
+  activeNotebookId: string | null;
+  onPick: (file: File, notebookIds: string[]) => void;
   onRefresh: () => void;
   onDelete: (filename: string) => void;
   uploading: boolean;
@@ -15,12 +18,71 @@ function fmtSize(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-export function DocumentRail({ documents, onPick, onRefresh, onDelete, uploading }: Props) {
+export function DocumentRail({
+  documents,
+  notebooks,
+  activeNotebookId,
+  onPick,
+  onRefresh,
+  onDelete,
+  uploading,
+}: Props) {
+  const [destinations, setDestinations] = useState<Set<string>>(new Set());
+
+  // El destino default es el notebook activo; se resincroniza si cambia.
+  useEffect(() => {
+    if (activeNotebookId) setDestinations(new Set([activeNotebookId]));
+  }, [activeNotebookId]);
+
+  const toggleDest = (id: string) => {
+    setDestinations((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handlePick = (file: File) => {
+    const ids = Array.from(destinations);
+    onPick(file, ids.length ? ids : activeNotebookId ? [activeNotebookId] : []);
+  };
+
   return (
-    <div className="col">
+    <>
       <div className="col-section">
-        <div className="panel-title">documents</div>
-        <UploadButton onPick={onPick} disabled={uploading} />
+        <div className="panel-title">destination</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
+          {notebooks.map((nb) => {
+            const checked = destinations.has(nb.id);
+            return (
+              <label
+                key={nb.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: "var(--fs-sm)",
+                  color: checked ? "var(--accent)" : "var(--fg-dim)",
+                  cursor: uploading ? "not-allowed" : "pointer",
+                  userSelect: "none",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={uploading}
+                  onChange={() => toggleDest(nb.id)}
+                  style={{ accentColor: "var(--accent)" }}
+                />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {nb.name}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <UploadButton onPick={handlePick} disabled={uploading || destinations.size === 0} />
       </div>
       <div className="col-section flex">
         <div
@@ -92,6 +154,6 @@ export function DocumentRail({ documents, onPick, onRefresh, onDelete, uploading
           </ul>
         )}
       </div>
-    </div>
+    </>
   );
 }

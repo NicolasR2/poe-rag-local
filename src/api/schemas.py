@@ -10,6 +10,7 @@ class ChatRequest(BaseModel):
     k: int = Field(default=4, ge=1, le=16)
     k_candidates: int = Field(default=8, ge=1, le=32)
     show_context: bool = True
+    notebook_id: Optional[str] = None
 
 
 class ContextChunk(BaseModel):
@@ -52,3 +53,15 @@ class JobEvent(BaseModel):
     message: Optional[str] = None
     total_chunks: Optional[int] = None
     added: Optional[int] = None
+
+
+class NotebookInfo(BaseModel):
+    id: str
+    name: str
+    collection_name: str
+    documents: List[str] = []
+    created_at: float
+
+
+class NotebookCreate(BaseModel):
+    name: str

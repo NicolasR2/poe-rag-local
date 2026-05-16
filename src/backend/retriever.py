@@ -83,13 +83,13 @@ EMBEDDINGS = OllamaEmbeddings()
 # Utilidades: cargar docs de Chroma
 # ---------------------------------------------------------------------
 
-def load_all_docs_from_chroma() -> List[Document]:
+def load_all_docs_from_chroma(collection_name: str | None = None) -> List[Document]:
     """
     Lee todos los documentos de la colección en Chroma y los devuelve
     como objetos LangChain Document.
     """
     client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
-    collection = client.get_collection(name=CHROMA_COLLECTION_NAME)
+    collection = client.get_or_create_collection(name=collection_name or CHROMA_COLLECTION_NAME)
 
     raw = collection.get(include=["documents", "metadatas"])
 
@@ -114,7 +114,7 @@ def load_all_docs_from_chroma() -> List[Document]:
 # Constructores de retrievers simples
 # ---------------------------------------------------------------------
 
-def get_vector_retriever(k: int = 3):
+def get_vector_retriever(k: int = 3, collection_name: str | None = None):
     """
     Retriever semántico (denso) usando Chroma + embeddings de Ollama.
     """
@@ -122,19 +122,28 @@ def get_vector_retriever(k: int = 3):
 
     vectorstore = Chroma(
         client=client,
-        collection_name=CHROMA_COLLECTION_NAME,
+        collection_name=collection_name or CHROMA_COLLECTION_NAME,
         embedding_function=EMBEDDINGS,
     )
 
     return vectorstore.as_retriever(search_kwargs={"k": k})
 
 
-def get_bm25_retriever(k: int = 3):
+def get_bm25_retriever(k: int = 3, collection_name: str | None = None):
     """
     Retriever léxico BM25 basado en los mismos documentos que están en Chroma.
     Carga todos los documentos en memoria (suficiente para la demo).
     """
-    docs = load_all_docs_from_chroma()
+    docs = load_all_docs_from_chroma(collection_name=collection_name)
+    if not docs:
+        # BM25Retriever no acepta lista vacía; devolvemos un retriever vacío.
+        from langchain_core.retrievers import BaseRetriever as _BR
+
+        class _Empty(_BR):
+            def _get_relevant_documents(self, query: str) -> List[Document]:
+                return []
+
+        return _Empty()
     bm25 = BM25Retriever.from_documents(docs)
     bm25.k = k
     return bm25
@@ -184,12 +193,13 @@ def get_ensemble_retriever(
     k: int = 3,
     bm25_weight: float = 0.3,
     vector_weight: float = 0.7,
+    collection_name: str | None = None,
 ) -> HybridEnsembleRetriever:
     """
     Construye el retriever híbrido BM25 + vectorial.
     """
-    bm25_retriever = get_bm25_retriever(k=k)
-    vector_retriever = get_vector_retriever(k=k)
+    bm25_retriever = get_bm25_retriever(k=k, collection_name=collection_name)
+    vector_retriever = get_vector_retriever(k=k, collection_name=collection_name)
 
     return HybridEnsembleRetriever(
         retrievers=[bm25_retriever, vector_retriever],

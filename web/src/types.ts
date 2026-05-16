@@ -19,6 +19,14 @@ export interface DocumentInfo {
   size_bytes: number;
 }
 
+export interface Notebook {
+  id: string;
+  name: string;
+  collection_name: string;
+  documents: string[];
+  created_at: number;
+}
+
 export type Stage = "parsing" | "chunking" | "enriching" | "indexing" | "complete" | "error";
 export type StageStatus = "idle" | "running" | "done" | "error";
 
