@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 interface Props {
   onPick: (file: File) => void;
@@ -6,7 +6,6 @@ interface Props {
 }
 
 export function UploadButton({ onPick, disabled }: Props) {
-  const ref = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
 
   return (
@@ -24,14 +23,13 @@ export function UploadButton({ onPick, disabled }: Props) {
         const f = e.dataTransfer.files?.[0];
         if (f) onPick(f);
       }}
-      onClick={() => !disabled && ref.current?.click()}
     >
       <span className="plus">+</span>
       {disabled ? "procesando…" : "add document (.pdf)"}
       <input
-        ref={ref}
         type="file"
         accept="application/pdf,.pdf"
+        disabled={disabled}
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) onPick(f);

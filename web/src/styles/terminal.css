@@ -188,6 +188,24 @@ input:focus {
   border-color: var(--accent-dim);
 }
 
+.doc-del {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-muted);
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.doc-del:hover {
+  color: var(--error);
+  border-color: var(--error);
+}
+.doc-del:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .upload-zone {
   border: 1px dashed var(--border-strong);
   padding: 10px;

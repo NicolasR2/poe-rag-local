@@ -5,12 +5,12 @@ import json
 import re
 import uuid
 from pathlib import Path
-from typing import AsyncIterator, List
+from typing import AsyncIterator, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
-from src.api.schemas import DocumentInfo, UploadResponse
+from src.api.schemas import DeleteResponse, DocumentInfo, UploadResponse
 from src.api.services.jobs import bus
 from src.ingest.pipeline import process_single_pdf
 
@@ -33,8 +33,9 @@ def _safe_filename(name: str) -> str:
 
 
 @router.get("", response_model=List[DocumentInfo])
-async def list_documents() -> List[DocumentInfo]:
+async def list_documents(response: Response) -> List[DocumentInfo]:
     BRONZE_DIR.mkdir(parents=True, exist_ok=True)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     out: List[DocumentInfo] = []
     for pdf in sorted(BRONZE_DIR.glob("*.pdf")):
         stem = pdf.stem
@@ -76,6 +77,62 @@ async def upload_document(
 
     background.add_task(_runner)
     return UploadResponse(job_id=job_id, filename=safe)
+
+
+@router.delete("/{filename}", response_model=DeleteResponse)
+async def delete_document(filename: str) -> DeleteResponse:
+    # Avoid path traversal: only allow the basename
+    name = Path(filename).name
+    if not name:
+        raise HTTPException(status_code=400, detail="nombre inválido")
+    stem = Path(name).stem
+
+    bronze_file = BRONZE_DIR / name
+    silver_file = SILVER_DIR / f"{stem}.jsonl"
+    chunked_file = SILVER_CHUNKED_DIR / f"{stem}.jsonl"
+    gold_file = GOLD_DIR / f"{stem}.jsonl"
+
+    targets = [bronze_file, silver_file, chunked_file, gold_file]
+    if not any(p.exists() for p in targets):
+        raise HTTPException(status_code=404, detail=f"no existe: {name}")
+
+    removed: dict[str, bool] = {}
+    for p, key in zip(targets, ["bronze", "silver", "chunked", "gold"]):
+        if p.exists():
+            try:
+                p.unlink()
+                removed[key] = True
+            except Exception as e:
+                removed[key] = False
+                removed[f"{key}_error"] = f"{type(e).__name__}: {e}"
+
+    chroma_deleted = 0
+    chroma_error: Optional[str] = None
+    try:
+        import chromadb
+
+        from src.backend.vectorstore import (
+            CHROMA_COLLECTION_NAME,
+            CHROMA_HOST,
+            CHROMA_PORT,
+        )
+
+        client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
+        collection = client.get_or_create_collection(name=CHROMA_COLLECTION_NAME)
+        existing = collection.get(where={"source": name}, include=[])
+        ids = existing.get("ids", []) or []
+        if ids:
+            collection.delete(ids=ids)
+            chroma_deleted = len(ids)
+    except Exception as e:
+        chroma_error = f"{type(e).__name__}: {e}"
+
+    return DeleteResponse(
+        filename=name,
+        removed=removed,
+        chroma_deleted=chroma_deleted,
+        chroma_error=chroma_error,
+    )
 
 
 @router.get("/jobs/{job_id}/stream")

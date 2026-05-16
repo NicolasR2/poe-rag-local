@@ -38,6 +38,13 @@ class UploadResponse(BaseModel):
     filename: str
 
 
+class DeleteResponse(BaseModel):
+    filename: str
+    removed: Dict[str, Any] = {}
+    chroma_deleted: int = 0
+    chroma_error: Optional[str] = None
+
+
 class JobEvent(BaseModel):
     stage: str
     status: Optional[str] = None

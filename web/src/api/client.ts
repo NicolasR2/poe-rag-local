@@ -16,8 +16,27 @@ export async function ask(question: string, k = 4, k_candidates = 8): Promise<Ch
 }
 
 export async function listDocuments(): Promise<DocumentInfo[]> {
-  const res = await fetch(`${BASE}/api/documents`);
+  const res = await fetch(`${BASE}/api/documents?_=${Date.now()}`, {
+    cache: "no-store",
+    headers: { "Cache-Control": "no-cache" },
+  });
   if (!res.ok) throw new Error(`list failed: ${res.status}`);
+  return res.json();
+}
+
+export async function deleteDocument(filename: string): Promise<{
+  filename: string;
+  removed: Record<string, unknown>;
+  chroma_deleted: number;
+  chroma_error: string | null;
+}> {
+  const res = await fetch(`${BASE}/api/documents/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`delete failed: ${res.status} ${text}`);
+  }
   return res.json();
 }
 
@@ -41,16 +60,26 @@ export function subscribeJob(
   onError?: (err: Event) => void,
 ): () => void {
   const src = new EventSource(`${BASE}/api/documents/jobs/${jobId}/stream`);
+  let terminated = false;
   src.onmessage = (m) => {
     try {
-      onEvent(JSON.parse(m.data));
+      const ev = JSON.parse(m.data) as JobEvent;
+      onEvent(ev);
+      if (ev.stage === "complete" || ev.stage === "error" || ev.status === "error") {
+        terminated = true;
+        src.close();
+      }
     } catch {
       // ignore
     }
   };
   src.onerror = (err) => {
+    if (terminated) return; // expected close after a terminal event
     onError?.(err);
     src.close();
   };
-  return () => src.close();
+  return () => {
+    terminated = true;
+    src.close();
+  };
 }

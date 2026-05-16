@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ask, listDocuments, subscribeJob, uploadDocument } from "./api/client";
+import { ask, deleteDocument, listDocuments, subscribeJob, uploadDocument } from "./api/client";
 import { Chat } from "./components/Chat";
 import { ContextRail } from "./components/ContextRail";
 import { DocumentRail } from "./components/DocumentRail";
@@ -52,6 +52,15 @@ export default function App() {
     }
   };
 
+  const handleDelete = async (filename: string) => {
+    try {
+      await deleteDocument(filename);
+      await refresh();
+    } catch (err) {
+      window.alert(`No se pudo borrar:\n${(err as Error).message}`);
+    }
+  };
+
   const handlePick = async (file: File) => {
     setUploading(true);
     setJob(initialJob(file.name));
@@ -88,7 +97,13 @@ export default function App() {
     <div className="app">
       <HeaderBar />
       <div className="cols">
-        <DocumentRail documents={docs} onPick={handlePick} uploading={uploading} />
+        <DocumentRail
+          documents={docs}
+          onPick={handlePick}
+          onRefresh={refresh}
+          onDelete={handleDelete}
+          uploading={uploading}
+        />
         <div className="col">
           {job && (
             <div className="col-section">

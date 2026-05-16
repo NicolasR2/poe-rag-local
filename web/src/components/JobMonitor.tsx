@@ -12,7 +12,15 @@ export interface JobView {
   stages: Record<Exclude<Stage, "complete" | "error">, StageState>;
   done: boolean;
   errored: boolean;
+  errorMessage?: string;
 }
+
+const STAGE_ORDER: Exclude<Stage, "complete" | "error">[] = [
+  "parsing",
+  "chunking",
+  "enriching",
+  "indexing",
+];
 
 export function initialJob(filename: string): JobView {
   const idle: StageState = { status: "idle", progress: 0 };
@@ -40,6 +48,15 @@ export function applyEvent(view: JobView, e: JobEvent): JobView {
   }
   if (e.stage === "error") {
     next.errored = true;
+    next.errorMessage = e.message;
+    // Mark the first non-done stage as errored so the row shows red.
+    for (const key of STAGE_ORDER) {
+      const s = next.stages[key];
+      if (s.status !== "done") {
+        next.stages[key] = { ...s, status: "error", message: e.message };
+        break;
+      }
+    }
     return next;
   }
   const key = e.stage as Exclude<Stage, "complete" | "error">;
@@ -75,6 +92,11 @@ export function JobMonitor({ view }: Props) {
       <StageRow label="chunking" {...view.stages.chunking} />
       <StageRow label="enriching" {...view.stages.enriching} />
       <StageRow label="indexing" {...view.stages.indexing} />
+      {view.errorMessage && (
+        <div className="error" style={{ marginTop: 6, fontSize: "var(--fs-xs)", whiteSpace: "pre-wrap" }}>
+          {">> " + view.errorMessage}
+        </div>
+      )}
     </div>
   );
 }
